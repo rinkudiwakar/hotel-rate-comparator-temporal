@@ -3,6 +3,7 @@ import cors from "cors";
 import { Client, Connection } from "@temporalio/client";
 import { hotelsFor, shouldFlakyFail, sleep } from "./suppliers.js";
 import type { SupplierId } from "../shared/types.js";
+import { validateSearch } from "../shared/validation.js";
 const app = express();
 app.use(cors()); app.use(express.json());
 const PORT = Number(process.env.PORT ?? 4000);
@@ -39,17 +40,15 @@ async function temporalClient(): Promise<Client> {
   return client;
 }
 app.post("/api/search-hotels", async (req,res)=>{
-  const { city, checkIn, checkOut, scenario, requestId } = req.body ?? {};
-  if (!city || typeof city!=="string" || !city.trim()) return res.status(400).json({ error:"City is required" });
-  if (!checkIn || !checkOut) return res.status(400).json({ error:"Check-in and check-out dates are required" });
-  if (Number.isNaN(Date.parse(checkIn)) || Number.isNaN(Date.parse(checkOut))) return res.status(400).json({ error:"Invalid dates" });
-  if (new Date(checkOut) <= new Date(checkIn)) return res.status(400).json({ error:"Check-out must be after check-in" });
+  const parsed = validateSearch(req.body);
+  if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+  const { city, checkIn, checkOut, scenario, requestId } = parsed.value;
   const workflowId = `hotel-search-${requestId ?? Date.now()}`;
   try {
     const c = await temporalClient();
     const handle = await c.workflow.start("hotelSearchWorkflow", {
       taskQueue: process.env.TEMPORAL_TASK_QUEUE ?? "hotel-search", workflowId,
-      args: [{ city: city.trim(), checkIn, checkOut, scenario }],
+      args: [{ city, checkIn, checkOut, scenario }],
     });
     const result = await handle.result();
     return res.json({ workflowId, ...result });
@@ -57,6 +56,8 @@ app.post("/api/search-hotels", async (req,res)=>{
     const msg = e instanceof Error ? e.message : String(e);
     if (/No hotels found/i.test(msg)) return res.status(404).json({ workflowId, error:"No hotels found" });
     if (/cancel/i.test(msg)) return res.status(499).json({ workflowId, error:"Search cancelled" });
+    if (/ECONNREFUSED|Failed to connect|unavailable/i.test(msg))
+      return res.status(503).json({ workflowId, error:"Temporal server is not reachable. Start it with: temporal server start-dev" });
     return res.status(502).json({ workflowId, error:"Both suppliers failed. Please try again." });
   }
 });

@@ -23,7 +23,9 @@ export function hotelsFor(supplier: SupplierId, city: string): Hotel[] {
 const flaky = new Map<string, number>();
 export function shouldFlakyFail(supplier: SupplierId, city: string, failTimes: number): boolean {
   const k = `${supplier}:${city.toLowerCase()}`;
-  const n = (flaky.get(k) ?? 0) + 1; flaky.set(k, n);
+  const n = (flaky.get(k) ?? 0) + 1;
+  // Reset after the successful attempt so the demo can be run again.
+  flaky.set(k, n > failTimes ? 0 : n);
   return n <= failTimes;
 }
 export const sleep = (ms:number)=>new Promise(r=>setTimeout(r,ms));

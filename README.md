@@ -26,10 +26,10 @@ flowchart LR
 ```
 
 ### Why I used Temporal
-- **Durable orchestration:** if the API/worker restarts mid-search, the workflow resumes instead of losing the request.
+- **Work survives restarts:** if the worker restarts mid-search, Temporal resumes the workflow instead of losing the request.
 - **Retries as policy:** transient supplier failure is retried by Temporal (3 attempts, backoff), not hand-rolled loops in request handlers.
-- **Timeouts + cancellation as first-class primitives:** each supplier gets a 5s budget via `CancellationScope` + workflow timer; the slow activity is cancelled and the search proceeds with the other result. User cancellation cancels the whole workflow gracefully.
-- **Observability:** every search is a workflow execution visible in the Temporal UI (history, retries, failures) — exactly what you want when suppliers misbehave in production.
+- **Timeouts and cancellation built in:** each supplier gets a 5s budget via `CancellationScope` + workflow timer; the slow activity is cancelled and the search proceeds with the other result. User cancellation cancels the whole workflow gracefully.
+- **Easy to debug:** every search shows up in the Temporal UI with its history, retries and failures, so a misbehaving supplier is easy to trace.
 
 ---
 
@@ -101,7 +101,7 @@ Seeded deterministic catalogue for Goa / Delhi / Mumbai / Jaipur (Jaipur is an e
 
 ## Scenario coverage (all 10 required scenarios)
 
-`npm test` — `tests/scenarios.test.ts`
+`npm test` — `tests/scenarios.test.ts` (12 tests: the 10 scenarios below plus request validation).
 
 | # | Required scenario | Expected | Covered by |
 |---|---|---|---|
@@ -134,11 +134,11 @@ Seeded deterministic catalogue for Goa / Delhi / Mumbai / Jaipur (Jaipur is an e
 
 ```
 src/
-  shared/    types.ts · selection.ts (deterministic cheapest) · orchestrate.ts (tested semantics)
+  shared/    types.ts · selection.ts (deterministic cheapest) · orchestrate.ts (tested semantics) · validation.ts
   temporal/  workflows.ts · activities.ts (supplier fetch + abort timeout) · worker.ts
   server/    index.ts (Express API + mock suppliers) · suppliers.ts (seeded catalogue)
   frontend/  App.tsx · main.tsx · styles.css · index.html (Vite + React + TS)
-tests/       scenarios.test.ts (all 10 scenarios)
+tests/       scenarios.test.ts (all 10 scenarios + validation)
 ```
 
 ## Limitations & assumptions
@@ -166,4 +166,5 @@ tests/       scenarios.test.ts (all 10 scenarios)
 - [x] Mock suppliers `/supplierA/hotels`, `/supplierB/hotels` with delays/timeouts/empty/errors
 - [x] All 10 scenario tests + coverage table above
 - [x] README setup, run scripts (frontend/backend/worker), limitations/assumptions
-- [ ] Push to GitHub and grant **read access to kaushal@tripare.com**
+- [x] Pushed to GitHub (public repo)
+- [ ] Grant **read access to kaushal@tripare.com**

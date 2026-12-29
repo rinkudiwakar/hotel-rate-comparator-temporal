@@ -44,3 +44,19 @@ describe("advanced scenarios", ()=>{
     ctrl.abort();
     await expect(p).rejects.toThrow(/Cancelled by user/); });
 });
+
+describe("request validation", () => {
+  it("accepts a normal search and trims the city", async () => {
+    const { validateSearch } = await import("../src/shared/validation.js");
+    const r = validateSearch({ city: " Goa ", checkIn: "2027-01-10", checkOut: "2027-01-12" });
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.city).toBe("Goa");
+  });
+  it("rejects empty city, bad dates and check-out before check-in", async () => {
+    const { validateSearch } = await import("../src/shared/validation.js");
+    expect(validateSearch({ city: " ", checkIn: "2027-01-10", checkOut: "2027-01-12" }).ok).toBe(false);
+    expect(validateSearch({ city: "Goa", checkIn: "10-01-2027", checkOut: "2027-01-12" }).ok).toBe(false);
+    expect(validateSearch({ city: "Goa", checkIn: "2027-01-12", checkOut: "2027-01-10" }).ok).toBe(false);
+    expect(validateSearch({ city: "Goa", checkIn: "2027-01-10", checkOut: "2027-01-12", scenario: "nope" }).ok).toBe(false);
+  });
+});
