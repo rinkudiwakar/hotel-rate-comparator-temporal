@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 interface Best {
   hotelId: string;
@@ -53,6 +53,29 @@ function prettyDate(iso: string) {
     month: "short",
   });
 }
+function fullDate(iso: string) {
+  return new Date(`${iso}T00:00:00`).toLocaleDateString("en-IN", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
+}
+// Calendar helpers. Months are handled as a plain year/month pair so
+// timezones never shift a date into the previous day.
+function monthCells(year: number, month: number) {
+  const first = new Date(year, month, 1);
+  const days = new Date(year, month + 1, 0).getDate();
+  const cells: (string | null)[] = Array(first.getDay()).fill(null);
+  for (let d = 1; d <= days; d++) cells.push(toISODate(new Date(year, month, d)));
+  return cells;
+}
+function monthName(year: number, month: number) {
+  return new Date(year, month, 1).toLocaleDateString("en-IN", {
+    month: "long",
+    year: "numeric",
+  });
+}
 
 export default function App() {
   const today = toISODate(new Date());
@@ -60,6 +83,15 @@ export default function App() {
   const [checkIn, setCheckIn] = useState(addDays(today, 1));
   const [checkOut, setCheckOut] = useState(addDays(today, 3));
   const [scenario, setScenario] = useState("");
+  // Date picker: draft range is only committed on Done or a preset,
+  // so closing the calendar never leaves a half-picked stay behind.
+  const [calOpen, setCalOpen] = useState(false);
+  const [draftIn, setDraftIn] = useState<string | null>(null);
+  const [draftOut, setDraftOut] = useState<string | null>(null);
+  const [hover, setHover] = useState<string | null>(null);
+  const now = new Date();
+  const [view, setView] = useState({ y: now.getFullYear(), m: now.getMonth() });
+  const calRef = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState("");
@@ -72,18 +104,65 @@ export default function App() {
   const nights = nightsBetween(checkIn, checkOut);
   const scenarioHelp = SCENARIOS.find(([v]) => v === scenario)?.[2];
 
-  function pickCheckIn(value: string) {
-    if (!value) return;
-    setCheckIn(value);
-    // Keep the stay length the user already chose.
-    const stay = Math.max(1, nights || 2);
-    setCheckOut(addDays(value, stay));
+  function openCalendar() {
+    setDraftIn(checkIn);
+    setDraftOut(checkOut);
+    setHover(null);
+    const d = new Date(`${checkIn}T00:00:00`);
+    setView({ y: d.getFullYear(), m: d.getMonth() });
+    setCalOpen(true);
   }
+  function closeCalendar() {
+    setCalOpen(false);
+    setHover(null);
+  }
+  // First click starts a range, second click finishes it. Clicking on or
+  // before the start simply restarts, which is what hotel sites do.
+  function pickDay(iso: string) {
+    if (!draftIn || draftOut || iso <= draftIn) {
+      setDraftIn(iso);
+      setDraftOut(null);
+    } else {
+      setDraftOut(iso);
+    }
+    setHover(null);
+  }
+  function applyRange(a: string, b: string) {
+    setCheckIn(a);
+    setCheckOut(b);
+    closeCalendar();
+  }
+  function doneCalendar() {
+    if (draftIn && draftOut) applyRange(draftIn, draftOut);
+  }
+  const presets: [string, string, string][] = (() => {
+    const dow = new Date(`${today}T00:00:00`).getDay();
+    const toFriday = (5 - dow + 7) % 7;
+    const friday = addDays(today, toFriday === 0 && dow !== 5 ? 7 : toFriday);
+    return [
+      ["Tonight · 1 night", today, addDays(today, 1)],
+      ["Tomorrow · 2 nights", addDays(today, 1), addDays(today, 3)],
+      ["This weekend", friday, addDays(friday, 2)],
+      ["Next week · 3 nights", addDays(today, 7), addDays(today, 10)],
+    ];
+  })();
 
-  function pickCheckOut(value: string) {
-    if (!value) return;
-    setCheckOut(value <= checkIn ? addDays(checkIn, 1) : value);
-  }
+  useEffect(() => {
+    if (!calOpen) return;
+    function onDown(e: MouseEvent) {
+      if (calRef.current && !calRef.current.contains(e.target as Node))
+        closeCalendar();
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") closeCalendar();
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [calOpen]);
 
   async function search(e: React.FormEvent) {
     e.preventDefault();
@@ -183,46 +262,162 @@ export default function App() {
           </div>
         </div>
 
-        <div className="dates">
-          <div className="field">
-            <label htmlFor="checkIn">Check-in</label>
-            <input
-              id="checkIn"
-              type="date"
-              value={checkIn}
-              min={today}
-              onChange={(e) => pickCheckIn(e.target.value)}
-            />
-            <span className="hint">{prettyDate(checkIn)}</span>
-          </div>
-          <div className="nights" aria-live="polite">
-            {nights > 0 ? `${nights} ${nights === 1 ? "night" : "nights"}` : "—"}
-          </div>
-          <div className="field">
-            <label htmlFor="checkOut">Check-out</label>
-            <input
-              id="checkOut"
-              type="date"
-              value={checkOut}
-              min={addDays(checkIn, 1)}
-              onChange={(e) => pickCheckOut(e.target.value)}
-            />
-            <span className="hint">{prettyDate(checkOut)}</span>
-          </div>
-        </div>
-
-        <div className="chips stay" role="group" aria-label="Stay length">
-          {[1, 2, 3, 5].map((n) => (
+        <div className="date-wrap" ref={calRef}>
+          <div className="dates">
             <button
-              key={n}
               type="button"
-              className={nights === n ? "chip on" : "chip"}
-              aria-pressed={nights === n}
-              onClick={() => setCheckOut(addDays(checkIn, n))}
+              className="date-seg"
+              aria-haspopup="dialog"
+              aria-expanded={calOpen}
+              onClick={openCalendar}
             >
-              {n} {n === 1 ? "night" : "nights"}
+              <span className="date-label">Check-in</span>
+              <span className="date-value">{prettyDate(checkIn)}</span>
+              <span className="hint">{checkIn.slice(0, 4)}</span>
             </button>
-          ))}
+            <div className="nights" aria-live="polite">
+              {nights > 0 ? `${nights} ${nights === 1 ? "night" : "nights"}` : "—"}
+            </div>
+            <button
+              type="button"
+              className="date-seg"
+              aria-haspopup="dialog"
+              aria-expanded={calOpen}
+              onClick={openCalendar}
+            >
+              <span className="date-label">Check-out</span>
+              <span className="date-value">{prettyDate(checkOut)}</span>
+              <span className="hint">{checkOut.slice(0, 4)}</span>
+            </button>
+          </div>
+
+          {calOpen && (
+            <div className="calendar" role="dialog" aria-label="Choose your dates">
+              <div className="cal-head">
+                <div>
+                  <p className="cal-title">
+                    {!draftIn
+                      ? "Select check-in"
+                      : !draftOut
+                        ? "Select check-out"
+                        : `${prettyDate(draftIn)} to ${prettyDate(draftOut)}`}
+                  </p>
+                  <p className="hint" aria-live="polite">
+                    {draftIn && draftOut
+                      ? `${nightsBetween(draftIn, draftOut)} ${nightsBetween(draftIn, draftOut) === 1 ? "night" : "nights"} selected`
+                      : draftIn
+                        ? "Now pick your check-out day"
+                        : "Pick the day you arrive"}
+                  </p>
+                </div>
+                <div className="cal-nav">
+                  <button
+                    type="button"
+                    aria-label="Previous month"
+                    disabled={view.y === now.getFullYear() && view.m === now.getMonth()}
+                    onClick={() =>
+                      setView(view.m === 0 ? { y: view.y - 1, m: 11 } : { y: view.y, m: view.m - 1 })
+                    }
+                  >
+                    ‹
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Next month"
+                    onClick={() =>
+                      setView(view.m === 11 ? { y: view.y + 1, m: 0 } : { y: view.y, m: view.m + 1 })
+                    }
+                  >
+                    ›
+                  </button>
+                </div>
+              </div>
+
+              <div className="chips cal-presets" role="group" aria-label="Quick dates">
+                {presets.map(([label, a, b]) => (
+                  <button
+                    key={label}
+                    type="button"
+                    className="chip"
+                    onClick={() => applyRange(a, b)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="cal-months">
+                {[0, 1].map((offset) => {
+                  const y = view.m + offset > 11 ? view.y + 1 : view.y;
+                  const m = (view.m + offset) % 12;
+                  const rangeEnd =
+                    draftOut ?? (draftIn && hover && hover > draftIn ? hover : null);
+                  return (
+                    <div className="cal-month" key={offset}>
+                      <p className="cal-month-name">{monthName(y, m)}</p>
+                      <div className="cal-week" aria-hidden="true">
+                        {["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"].map((d) => (
+                          <span key={d}>{d}</span>
+                        ))}
+                      </div>
+                      <div className="cal-grid">
+                        {monthCells(y, m).map((iso, i) =>
+                          iso === null ? (
+                            <span key={`blank-${i}`} />
+                          ) : (
+                            <button
+                              key={iso}
+                              type="button"
+                              disabled={iso < today}
+                              aria-label={fullDate(iso)}
+                              aria-pressed={iso === draftIn || iso === draftOut}
+                              className={[
+                                "cal-day",
+                                iso === today ? "today" : "",
+                                draftIn && rangeEnd && iso > draftIn && iso < rangeEnd
+                                  ? "in-range"
+                                  : "",
+                                iso === draftIn ? "range-start" : "",
+                                iso === draftOut ? "range-end" : "",
+                              ]
+                                .filter(Boolean)
+                                .join(" ")}
+                              onClick={() => pickDay(iso)}
+                              onMouseEnter={() => setHover(iso)}
+                              onFocus={() => setHover(iso)}
+                            >
+                              {Number(iso.slice(8))}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="cal-foot">
+                <button
+                  type="button"
+                  className="ghost cal-clear"
+                  onClick={() => {
+                    setDraftIn(null);
+                    setDraftOut(null);
+                  }}
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className="primary cal-done"
+                  disabled={!draftIn || !draftOut}
+                  onClick={doneCalendar}
+                >
+                  Done
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         <fieldset className="scenario">
